@@ -2,23 +2,18 @@ document.getElementById('addRowBtn').addEventListener('click', () => addEntry())
 document.getElementById('addActivityBtn').addEventListener('click', () => addActivity());
 document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 document.getElementById('copySummaryBtn').addEventListener('click', copySummary);
-document.getElementById('langPt').addEventListener('click', () => setLanguage('pt'));
-document.getElementById('langEn').addEventListener('click', () => setLanguage('en'));
-document.getElementById('langEs').addEventListener('click', () => setLanguage('es'));
-document.getElementById('langIt').addEventListener('click', () => setLanguage('it'));
+document.querySelectorAll('.lang-btn').forEach(btn => {
+  btn.addEventListener('click', () => setLanguage(btn.dataset.lang));
+});
 document.getElementById('settingsBtn').addEventListener('click', toggleSettingsMenu);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.getElementById('settingsOverlay').hidden) toggleSettingsMenu();
 });
-document.getElementById('treadmillForm').addEventListener('submit', event => {
+document.getElementById('gymForm').addEventListener('submit', event => {
   event.preventDefault();
-  addTreadmillOption();
+  addGym();
 });
-document.getElementById('gymName').addEventListener('input', event => {
-  settings.gym = event.target.value;
-  saveSettings();
-  updateCopySummary();
-});
+document.getElementById('gymSelect').addEventListener('change', event => setGym(event.target.value));
 document.getElementById('sameTreadmill').addEventListener('change', event => {
   setSameTreadmill(event.target.checked);
 });
@@ -29,6 +24,9 @@ document.getElementById('globalTreadmill').addEventListener('change', event => {
 });
 document.querySelectorAll('.mode-btn').forEach(btn => {
   btn.addEventListener('click', () => setMode(btn.dataset.mode));
+});
+document.querySelectorAll('.unit-btn').forEach(btn => {
+  btn.addEventListener('click', () => setUnits(btn.dataset.units));
 });
 
 window.onload = function () {
@@ -41,10 +39,12 @@ window.onload = function () {
 let entryCounter = 0;
 let currentLang = 'en';
 
-// Session settings: time mode ('sum' or 'continuous'), gym name and the shared treadmill.
-const settings = { mode: 'sum', gym: '', sameTreadmill: false, treadmill: '' };
-// Treadmill IDs registered by the user in the settings menu.
-let treadmills = [];
+const KM_PER_MILE = 1.609344;
+
+// Session settings: time mode ('sum' or 'continuous'), selected gym, shared treadmill and distance units.
+const settings = { mode: 'sum', gymId: '', sameTreadmill: false, treadmill: '', units: 'metric' };
+// Gyms registered in the settings menu: [{ id, name, treadmills: [string] }].
+let gyms = [];
 
 // Reads a JSON value from localStorage, returning the fallback when missing or corrupt.
 function readStorage(key, fallback) {
@@ -60,23 +60,54 @@ function saveSettings() {
   localStorage.setItem('settings', JSON.stringify(settings));
 }
 
-function saveTreadmills() {
-  localStorage.setItem('treadmills', JSON.stringify(treadmills));
+function saveGyms() {
+  localStorage.setItem('gyms', JSON.stringify(gyms));
 }
 
-// Restores settings and registered treadmills, then syncs the setup controls.
+function newId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+// Restores settings and gyms. Older data (a free-text gym and a flat treadmill list) becomes one gym.
 function loadSettings() {
   const saved = readStorage('settings', {});
   settings.mode = saved.mode === 'continuous' ? 'continuous' : 'sum';
-  settings.gym = typeof saved.gym === 'string' ? saved.gym : '';
+  settings.units = saved.units === 'imperial' ? 'imperial' : 'metric';
   settings.sameTreadmill = saved.sameTreadmill === true;
   settings.treadmill = typeof saved.treadmill === 'string' ? saved.treadmill : '';
+  settings.gymId = typeof saved.gymId === 'string' ? saved.gymId : '';
 
-  const savedTreadmills = readStorage('treadmills', []);
-  treadmills = Array.isArray(savedTreadmills) ? savedTreadmills.filter(v => typeof v === 'string') : [];
-
-  document.getElementById('gymName').value = settings.gym;
+  const savedGyms = readStorage('gyms', null);
+  if (Array.isArray(savedGyms)) {
+    gyms = savedGyms
+      .filter(g => g && typeof g.name === 'string' && g.id)
+      .map(g => ({
+        id: String(g.id),
+        name: g.name,
+        treadmills: Array.isArray(g.treadmills) ? g.treadmills.filter(v => typeof v === 'string') : []
+      }));
+  } else {
+    const legacyName = typeof saved.gym === 'string' ? saved.gym.trim() : '';
+    const legacyList = readStorage('treadmills', []);
+    const legacyTreadmills = Array.isArray(legacyList) ? legacyList.filter(v => typeof v === 'string') : [];
+    if (legacyName || legacyTreadmills.length > 0) {
+      gyms = [{ id: newId(), name: legacyName || 'Gym', treadmills: legacyTreadmills }];
+      settings.gymId = gyms[0].id;
+    }
+    saveGyms();
+  }
+  if (!gyms.some(g => g.id === settings.gymId)) settings.gymId = '';
   document.getElementById('sameTreadmill').checked = settings.sameTreadmill;
+}
+
+function getSelectedGym() {
+  return gyms.find(g => g.id === settings.gymId) || null;
+}
+
+// Treadmill IDs of the selected gym (empty when no gym is chosen).
+function getGymTreadmills() {
+  const gym = getSelectedGym();
+  return gym ? gym.treadmills : [];
 }
 
 // Switches between separate times ('sum') and a continuous clock ('continuous').
@@ -85,6 +116,29 @@ function setMode(mode) {
   saveSettings();
   applySetupState();
   updateSums();
+}
+
+// Switches distance units. Distances are stored in km, so only what is displayed changes.
+function setUnits(units) {
+  settings.units = units === 'imperial' ? 'imperial' : 'metric';
+  saveSettings();
+  refreshDistanceInputs();
+  applySetupState();
+  updateSums();
+}
+
+// Chooses the gym. Treadmill choices that do not exist in the new gym are cleared.
+function setGym(gymId) {
+  settings.gymId = gyms.some(g => g.id === gymId) ? gymId : '';
+  const available = getGymTreadmills();
+  if (!available.includes(settings.treadmill)) settings.treadmill = '';
+  document.querySelectorAll('[data-field="treadmill"]').forEach(select => {
+    if (!available.includes(select.value)) select.value = '';
+  });
+  saveSettings();
+  refreshTreadmillSelects();
+  saveEntries();
+  updateCopySummary();
 }
 
 // Turns the shared treadmill on or off. Turning it off seeds every segment with the shared value.
@@ -101,12 +155,20 @@ function setSameTreadmill(enabled) {
   updateCopySummary();
 }
 
-// Reflects settings in the UI: mode buttons and hint, shared treadmill field, card visibility.
+// Reflects settings in the UI: mode and unit buttons, hint, unit labels, shared treadmill, card visibility.
 function applySetupState() {
   document.querySelectorAll('.mode-btn').forEach(btn => {
     const active = btn.dataset.mode === settings.mode;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('.unit-btn').forEach(btn => {
+    const active = btn.dataset.units === settings.units;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('.unit-dist').forEach(el => {
+    el.textContent = distanceUnit();
   });
   document.getElementById('modeHint').textContent =
     t(settings.mode === 'continuous' ? 'mode.continuousHint' : 'mode.sumHint');
@@ -114,69 +176,194 @@ function applySetupState() {
   document.getElementById('entriesContainer').classList.toggle('same-treadmill', settings.sameTreadmill);
 }
 
+function distanceUnit() {
+  return settings.units === 'imperial' ? 'mi' : 'km';
+}
+
+// Display units per kilometre (1 for metric).
+function distanceFactor() {
+  return settings.units === 'imperial' ? 1 / KM_PER_MILE : 1;
+}
+
+// Converts stored kilometres to the displayed unit, rounded to two decimals.
+function kmToDisplay(km) {
+  return Math.round(km * distanceFactor() * 100) / 100;
+}
+
+// Exact kilometres kept on a card's distance input (what is saved and summed).
+function getDistanceKm(card) {
+  return parseFloat(card.querySelector('[data-field="distance"]').dataset.km) || 0;
+}
+
+// Re-renders every distance input in the current unit from its stored kilometres.
+function refreshDistanceInputs() {
+  document.querySelectorAll('[data-field="distance"]').forEach(input => {
+    input.value = kmToDisplay(parseFloat(input.dataset.km) || 0);
+  });
+}
+
 // Builds the <option> list for a treadmill select, keeping a removed ID that is still selected.
 function treadmillOptionsHtml(selected) {
-  const ids = selected && !treadmills.includes(selected) ? [selected, ...treadmills] : treadmills;
-  const placeholder = treadmills.length === 0 && !selected ? t('treadmill.none') : t('treadmill.choose');
+  const list = getGymTreadmills();
+  const ids = selected && !list.includes(selected) ? [selected, ...list] : list;
+  let placeholder = t('treadmill.choose');
+  if (!selected && list.length === 0) placeholder = t(getSelectedGym() ? 'treadmill.none' : 'treadmill.noGym');
   const options = ids.map(id =>
     `<option value="${escapeHtml(id)}"${id === selected ? ' selected' : ''}>${escapeHtml(id)}</option>`);
   return `<option value="">${placeholder}</option>${options.join('')}`;
 }
 
-// Rebuilds every treadmill select (shared and per card) after the list or language changes.
+// Rebuilds every treadmill select (shared and per card) after the gym, list or language changes.
 function refreshTreadmillSelects() {
-  const selects = [document.getElementById('globalTreadmill'), ...document.querySelectorAll('[data-field="treadmill"]')];
-  selects.forEach(select => {
-    select.innerHTML = treadmillOptionsHtml(select === selects[0] ? settings.treadmill : select.value);
+  const shared = document.getElementById('globalTreadmill');
+  shared.innerHTML = treadmillOptionsHtml(settings.treadmill);
+  document.querySelectorAll('[data-field="treadmill"]').forEach(select => {
+    select.innerHTML = treadmillOptionsHtml(select.value);
   });
 }
 
-// Renders the registered treadmills in the settings menu, each with a remove button.
-function renderTreadmillList() {
-  const list = document.getElementById('treadmillList');
+// Rebuilds the gym select on the main page.
+function refreshGymSelect() {
+  const select = document.getElementById('gymSelect');
+  const placeholder = t(gyms.length > 0 ? 'gym.choose' : 'gym.none');
+  const options = gyms.map(g =>
+    `<option value="${escapeHtml(g.id)}"${g.id === settings.gymId ? ' selected' : ''}>${escapeHtml(g.name)}</option>`);
+  select.innerHTML = `<option value="">${placeholder}</option>${options.join('')}`;
+}
+
+// Renders the gyms in the settings menu, each with its treadmill chips and an add-treadmill form.
+function renderGymList() {
+  const list = document.getElementById('gymList');
   list.innerHTML = '';
-  if (treadmills.length === 0) {
+  if (gyms.length === 0) {
     const empty = document.createElement('li');
-    empty.className = 'treadmill-empty';
+    empty.className = 'gym-empty';
     empty.textContent = t('settings.empty');
     list.appendChild(empty);
     return;
   }
-  treadmills.forEach(id => {
+
+  gyms.forEach(gym => {
     const item = document.createElement('li');
+    item.className = 'gym-item';
+
+    const head = document.createElement('div');
+    head.className = 'gym-head';
     const name = document.createElement('span');
-    name.textContent = id;
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'delete-btn';
-    remove.textContent = '×';
-    remove.setAttribute('aria-label', `${t('settings.remove')} ${id}`);
-    remove.addEventListener('click', () => removeTreadmillOption(id));
-    item.append(name, remove);
+    name.className = 'gym-name';
+    name.textContent = gym.name;
+    const removeGymBtn = document.createElement('button');
+    removeGymBtn.type = 'button';
+    removeGymBtn.className = 'delete-btn';
+    removeGymBtn.textContent = '×';
+    removeGymBtn.setAttribute('aria-label', `${t('settings.remove')} ${gym.name}`);
+    removeGymBtn.addEventListener('click', () => removeGym(gym.id));
+    head.append(name, removeGymBtn);
+
+    const sub = document.createElement('div');
+    sub.className = 'setup-label';
+    sub.textContent = t('settings.treadmills');
+
+    const chips = document.createElement('ul');
+    chips.className = 'chip-list';
+    if (gym.treadmills.length === 0) {
+      const none = document.createElement('li');
+      none.className = 'setup-hint';
+      none.textContent = t('settings.noTreadmills');
+      chips.appendChild(none);
+    }
+    gym.treadmills.forEach(id => {
+      const chip = document.createElement('li');
+      chip.className = 'chip';
+      const label = document.createElement('span');
+      label.textContent = id;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'chip-remove';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `${t('settings.remove')} ${id}`);
+      remove.addEventListener('click', () => removeTreadmill(gym.id, id));
+      chip.append(label, remove);
+      chips.appendChild(chip);
+    });
+
+    const form = document.createElement('form');
+    form.className = 'inline-form';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 30;
+    input.autocomplete = 'off';
+    input.placeholder = t('placeholder.treadmillNew');
+    input.dataset.gymInput = gym.id;
+    const add = document.createElement('button');
+    add.type = 'submit';
+    add.className = 'btn btn-primary';
+    add.textContent = t('settings.add');
+    form.append(input, add);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      addTreadmill(gym.id, input.value);
+    });
+
+    item.append(head, sub, chips, form);
     list.appendChild(item);
   });
 }
 
-// Adds the typed treadmill ID to the registered options, ignoring blanks and duplicates.
-function addTreadmillOption() {
-  const input = document.getElementById('treadmillNew');
-  const id = input.value.trim();
-  const exists = treadmills.some(v => v.toLowerCase() === id.toLowerCase());
-  if (id && !exists) {
-    treadmills.push(id);
-    saveTreadmills();
-    renderTreadmillList();
-    refreshTreadmillSelects();
-  }
-  input.value = '';
-  input.focus();
+// Re-renders everything that depends on the gym list.
+function refreshGymViews() {
+  renderGymList();
+  refreshGymSelect();
+  refreshTreadmillSelects();
 }
 
-function removeTreadmillOption(id) {
-  treadmills = treadmills.filter(v => v !== id);
-  saveTreadmills();
-  renderTreadmillList();
-  refreshTreadmillSelects();
+// Registers the typed gym name, ignoring blanks and duplicates.
+function addGym() {
+  const input = document.getElementById('gymNew');
+  const name = input.value.trim();
+  if (name && !gyms.some(g => g.name.toLowerCase() === name.toLowerCase())) {
+    const gym = { id: newId(), name, treadmills: [] };
+    gyms.push(gym);
+    saveGyms();
+    if (!settings.gymId) {
+      settings.gymId = gym.id;
+      saveSettings();
+    }
+    refreshGymViews();
+    const treadmillInput = document.querySelector(`[data-gym-input="${gym.id}"]`);
+    if (treadmillInput) treadmillInput.focus();
+  }
+  input.value = '';
+}
+
+function removeGym(gymId) {
+  gyms = gyms.filter(g => g.id !== gymId);
+  saveGyms();
+  if (settings.gymId === gymId) {
+    setGym('');
+  }
+  refreshGymViews();
+}
+
+// Adds a treadmill ID to a gym, ignoring blanks and duplicates within that gym.
+function addTreadmill(gymId, rawId) {
+  const gym = gyms.find(g => g.id === gymId);
+  const id = rawId.trim();
+  if (gym && id && !gym.treadmills.some(v => v.toLowerCase() === id.toLowerCase())) {
+    gym.treadmills.push(id);
+    saveGyms();
+    refreshGymViews();
+  }
+  const input = document.querySelector(`[data-gym-input="${gymId}"]`);
+  if (input) input.focus();
+}
+
+function removeTreadmill(gymId, id) {
+  const gym = gyms.find(g => g.id === gymId);
+  if (!gym) return;
+  gym.treadmills = gym.treadmills.filter(v => v !== id);
+  saveGyms();
+  refreshGymViews();
 }
 
 // The gear opens the full-page settings menu and closes it when pressed again.
@@ -234,8 +421,7 @@ function applyLanguage() {
     el.placeholder = t(el.dataset.i18nPlaceholder);
   });
   applySetupState();
-  refreshTreadmillSelects();
-  renderTreadmillList();
+  refreshGymViews();
   updateGearLabel();
 
   updateSums();
@@ -266,6 +452,9 @@ function attachListeners(card) {
       if (input.tagName === 'INPUT') {
         validateInput(input);
       }
+      if (input.dataset.field === 'distance') {
+        input.dataset.km = (parseFloat(input.value) || 0) / distanceFactor();
+      }
       updateSums();
       saveEntries();
     });
@@ -283,10 +472,11 @@ function commentFieldHtml(comment) {
   `;
 }
 
-// Creates a run card (distance + time + incline + treadmill + optional comment).
+// Creates a run card (distance + time + incline + treadmill + optional comment). Distance is in km.
 // A treadmill left undefined is copied from the last run card so repeated segments need no retyping.
 function addEntry(distance = 0, hour = 0, minute = 0, second = 0, comment = '', incline = 0, treadmill) {
   entryCounter++;
+  const distanceKm = parseFloat(distance) || 0;
   const container = document.getElementById('entriesContainer');
 
   if (treadmill === undefined) {
@@ -307,8 +497,8 @@ function addEntry(distance = 0, hour = 0, minute = 0, second = 0, comment = '', 
 
     <div class="input-group">
       <div class="input-field">
-        <label data-i18n="field.distance">Distance</label>
-        <input type="number" step="0.1" min="0" value="${distance}" data-field="distance">
+        <label><span data-i18n="field.distance">Distance</span> (<span class="unit-dist">${distanceUnit()}</span>)</label>
+        <input type="number" step="0.1" min="0" value="${kmToDisplay(distanceKm)}" data-km="${distanceKm}" data-field="distance">
       </div>
       <div class="input-field">
         <label data-i18n="field.hours">Hours</label>
@@ -478,8 +668,7 @@ function updateSums() {
 
     // Only runs contribute distance and run time (and therefore pace).
     if (entry.dataset.type === 'run') {
-      const distance = parseFloat(entry.querySelector('[data-field="distance"]').value) || 0;
-      totalDistance += distance;
+      totalDistance += getDistanceKm(entry);
       runSeconds += entrySeconds;
     }
 
@@ -496,8 +685,9 @@ function updateSums() {
   updateCopySummary();
 }
 
-// Run time and pace ignore activity cards; total time includes them.
-function updateSummary(totalDistance, runSeconds, totalSeconds) {
+// Run time and pace ignore activity cards; total time includes them. Distance arrives in km.
+function updateSummary(totalDistanceKm, runSeconds, totalSeconds) {
+  const totalDistance = totalDistanceKm * distanceFactor();
   const averagePaceSeconds = totalDistance > 0 ? runSeconds / totalDistance : 0;
   const paceMinutes = Math.floor(averagePaceSeconds / 60);
   const paceSeconds = Math.round(averagePaceSeconds % 60);
@@ -512,8 +702,8 @@ function updateSummary(totalDistance, runSeconds, totalSeconds) {
 // Builds the copyable summary, one line per card in display order and in the current language.
 function updateCopySummary() {
   const lines = [];
-  const gym = settings.gym.trim();
-  if (gym) lines.push(`${t('summaryText.gym')}: ${gym}`);
+  const gym = getSelectedGym();
+  if (gym) lines.push(`${t('summaryText.gym')}: ${gym.name}`);
 
   getSegments().forEach(({ entry, seconds: entrySeconds }) => {
     const timeStr = formatSummaryTime(entrySeconds);
@@ -522,10 +712,9 @@ function updateCopySummary() {
 
     let line;
     if (entry.dataset.type === 'run') {
-      const distance = parseFloat(entry.querySelector('[data-field="distance"]').value) || 0;
       const incline = parseFloat(entry.querySelector('[data-field="incline"]').value) || 0;
       const treadmill = getCardTreadmill(entry);
-      line = `${formatDistance(distance)} km ${t('summaryText.in')} ${timeStr}`;
+      line = `${formatDistance(kmToDisplay(getDistanceKm(entry)))} ${distanceUnit()} ${t('summaryText.in')} ${timeStr}`;
       if (incline > 0) line += `, ${t('summaryText.incline')} ${incline}%`;
       if (treadmill) line += `, ${t('summaryText.treadmill')} ${treadmill}`;
     } else {
@@ -605,7 +794,7 @@ function saveEntries() {
     const { hour, minute, second } = getTimeInputs(entry);
     const comment = entry.querySelector('[data-field="comment"]').value;
     if (entry.dataset.type === 'run') {
-      const distance = entry.querySelector('[data-field="distance"]').value;
+      const distance = entry.querySelector('[data-field="distance"]').dataset.km;
       const incline = entry.querySelector('[data-field="incline"]').value;
       const treadmill = entry.querySelector('[data-field="treadmill"]').value;
       entries.push({ type: 'run', distance, hour, minute, second, comment, incline, treadmill });

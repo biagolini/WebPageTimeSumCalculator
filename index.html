@@ -15,12 +15,6 @@
   <body>
     <div class="container">
       <header>
-        <div class="lang-switch">
-          <button id="langPt" class="lang-btn" data-lang="pt">PT</button>
-          <button id="langEn" class="lang-btn" data-lang="en">EN</button>
-          <button id="langEs" class="lang-btn" data-lang="es">ES</button>
-          <button id="langIt" class="lang-btn" data-lang="it">IT</button>
-        </div>
         <h1 data-i18n="app.title">Time Sum Calculator</h1>
       </header>
 
@@ -34,30 +28,50 @@
       <div id="settingsOverlay" class="settings-overlay" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
         <div class="settings-panel">
           <h2 id="settingsTitle" data-i18n="settings.title">Settings</h2>
-          <h3 data-i18n="settings.treadmills">Treadmills</h3>
-          <p class="setup-hint" data-i18n="settings.treadmillsHelp">Register the treadmill IDs you use. They become the choices in each segment.</p>
-          <form id="treadmillForm" class="treadmill-form">
-            <input type="text" id="treadmillNew" maxlength="30" autocomplete="off"
-              data-i18n-placeholder="placeholder.treadmillNew" placeholder="e.g. 12">
-            <button type="submit" class="btn btn-primary" data-i18n="settings.add">Add</button>
-          </form>
-          <ul id="treadmillList" class="treadmill-list"></ul>
+
+          <section class="settings-section">
+            <h3 data-i18n="settings.language">Language</h3>
+            <div class="choice-group" role="group">
+              <button type="button" id="langPt" class="choice-btn lang-btn" data-lang="pt">PT</button>
+              <button type="button" id="langEn" class="choice-btn lang-btn" data-lang="en">EN</button>
+              <button type="button" id="langEs" class="choice-btn lang-btn" data-lang="es">ES</button>
+              <button type="button" id="langIt" class="choice-btn lang-btn" data-lang="it">IT</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3 data-i18n="settings.units">Units</h3>
+            <div class="choice-group" role="group">
+              <button type="button" id="unitMetric" class="choice-btn unit-btn" data-units="metric" data-i18n="units.metric">Metric (km)</button>
+              <button type="button" id="unitImperial" class="choice-btn unit-btn" data-units="imperial" data-i18n="units.imperial">Imperial (mi)</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3 data-i18n="settings.gyms">Gyms</h3>
+            <p class="setup-hint" data-i18n="settings.gymsHelp">Register your gyms and the treadmill IDs of each one. You pick them from lists on the main page.</p>
+            <form id="gymForm" class="inline-form">
+              <input type="text" id="gymNew" maxlength="60" autocomplete="off"
+                data-i18n-placeholder="placeholder.gymNew" placeholder="e.g. Downtown Gym">
+              <button type="submit" class="btn btn-primary" data-i18n="settings.addGym">Add gym</button>
+            </form>
+            <ul id="gymList" class="gym-list"></ul>
+          </section>
         </div>
       </div>
-      
+
       <main>
         <section class="setup-card">
           <div class="setup-field">
-            <label for="gymName" data-i18n="setup.gym">Gym</label>
-            <input type="text" id="gymName" maxlength="60" autocomplete="off"
-              data-i18n-placeholder="placeholder.gym" placeholder="e.g. Downtown Gym">
+            <label for="gymSelect" data-i18n="setup.gym">Gym</label>
+            <select id="gymSelect"></select>
           </div>
 
           <div class="setup-field">
             <span class="setup-label" data-i18n="setup.mode">Time mode</span>
-            <div class="mode-switch" role="group" aria-label="Time mode">
-              <button type="button" id="modeSum" class="mode-btn" data-mode="sum" data-i18n="mode.sum">Separate times</button>
-              <button type="button" id="modeContinuous" class="mode-btn" data-mode="continuous" data-i18n="mode.continuous">Continuous clock</button>
+            <div class="choice-group" role="group">
+              <button type="button" id="modeSum" class="choice-btn mode-btn" data-mode="sum" data-i18n="mode.sum">Separate times</button>
+              <button type="button" id="modeContinuous" class="choice-btn mode-btn" data-mode="continuous" data-i18n="mode.continuous">Continuous clock</button>
             </div>
             <p id="modeHint" class="setup-hint"></p>
           </div>
@@ -88,7 +102,7 @@
           <h2 data-i18n="summary.heading">Summary</h2>
           <div class="summary-item">
             <span class="label" data-i18n="summary.totalDistance">Total Distance:</span>
-            <span id="totalDistance">0</span> km
+            <span><span id="totalDistance">0</span> <span class="unit-dist">km</span></span>
           </div>
           <div class="summary-item">
             <span class="label" data-i18n="summary.runTime">Run Time:</span>
@@ -96,7 +110,7 @@
           </div>
           <div class="summary-item">
             <span class="label" data-i18n="summary.averagePace">Average Pace:</span>
-            <span id="averagePace">0:00</span> min/km
+            <span><span id="averagePace">0:00</span> min/<span class="unit-dist">km</span></span>
           </div>
           <div class="summary-item">
             <span class="label" data-i18n="summary.totalTime">Total Time (with activities):</span>
