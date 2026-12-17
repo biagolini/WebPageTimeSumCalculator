@@ -703,7 +703,12 @@ function updateSummary(totalDistanceKm, runSeconds, totalSeconds) {
 function updateCopySummary() {
   const lines = [];
   const gym = getSelectedGym();
-  if (gym) lines.push(`${t('summaryText.gym')}: ${gym.name}`);
+  // With a shared treadmill it is stated once, right after the gym, instead of on every run line.
+  const sharedTreadmill = settings.sameTreadmill ? settings.treadmill : '';
+  const header = [];
+  if (gym) header.push(`${t('summaryText.gym')}: ${gym.name}`);
+  if (sharedTreadmill) header.push(`${t('summaryText.treadmill')} ${sharedTreadmill}`);
+  if (header.length > 0) lines.push(header.join(', '));
 
   getSegments().forEach(({ entry, seconds: entrySeconds }) => {
     const timeStr = formatSummaryTime(entrySeconds);
@@ -713,7 +718,7 @@ function updateCopySummary() {
     let line;
     if (entry.dataset.type === 'run') {
       const incline = parseFloat(entry.querySelector('[data-field="incline"]').value) || 0;
-      const treadmill = getCardTreadmill(entry);
+      const treadmill = settings.sameTreadmill ? '' : getCardTreadmill(entry);
       line = `${formatDistance(kmToDisplay(getDistanceKm(entry)))} ${distanceUnit()} ${t('summaryText.in')} ${timeStr}`;
       if (incline > 0) line += `, ${t('summaryText.incline')} ${incline}%`;
       if (treadmill) line += `, ${t('summaryText.treadmill')} ${treadmill}`;
